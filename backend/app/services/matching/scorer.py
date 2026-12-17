@@ -113,19 +113,43 @@ def evaluate_hard_filters(
 
     if candidate.preferred_locations and job.location:
         loc_lower = job.location.lower()
-        pref_lower = [p.lower() for p in candidate.preferred_locations]
-        matched_loc = any(p in loc_lower for p in pref_lower) or (
-            "remote" in loc_lower and "remote" in pref_lower
-        )
+        expanded_prefs: set[str] = set()
+        for p in candidate.preferred_locations:
+            low = p.strip().lower()
+            if not low:
+                continue
+            expanded_prefs.add(low)
+            if low == "bengaluru":
+                expanded_prefs.add("bangalore")
+            elif low == "bangalore":
+                expanded_prefs.add("bengaluru")
+            elif low == "mumbai":
+                expanded_prefs.add("bombay")
+            elif low == "remote":
+                expanded_prefs.update({"remote", "worldwide", "anywhere", "global", "apac"})
+            elif low == "india":
+                expanded_prefs.update(
+                    {"india", "bengaluru", "bangalore", "hyderabad", "chennai", "pune", "mumbai", "delhi", "ncr", "noida"}
+                )
+        matched_loc = any(p in loc_lower for p in expanded_prefs)
         if not matched_loc and not candidate.willing_to_relocate:
             reasons.append(f"Job location '{job.location}' is outside preferred locations.")
 
     if candidate.preferred_employment_types and job.employment_type:
-        emp_lower = job.employment_type.lower()
-        if not any(
-            p.lower() in emp_lower or emp_lower in p.lower()
-            for p in candidate.preferred_employment_types
-        ):
+        emp_norm = re.sub(r"[\s\-_]+", "", job.employment_type.lower())
+        emp_ok = False
+        for p in candidate.preferred_employment_types:
+            p_norm = re.sub(r"[\s\-_]+", "", p.lower())
+            if p_norm in emp_norm or emp_norm in p_norm:
+                emp_ok = True
+                break
+            if p_norm == "contract" and "freelance" in emp_norm:
+                emp_ok = True
+                break
+            if p_norm == "internship" and "intern" in emp_norm:
+                emp_ok = True
+                break
+        if not emp_ok:
             reasons.append(f"Employment type '{job.employment_type}' does not match preferences.")
 
     return len(reasons) == 0, reasons

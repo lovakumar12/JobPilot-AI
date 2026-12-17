@@ -114,7 +114,7 @@ def test_parse_resume_text_with_mock_llm_stays_zero_cost() -> None:
 
 
 def test_mongo_backup_and_restore_roundtrip_and_pg_url_normalization(
-    db_session_factory, tmp_path: Path
+    db_session_factory, tmp_path: Path, monkeypatch
 ) -> None:
     # Verify Render/Supabase postgres:// scheme normalization
     s_norm = Settings(
@@ -122,6 +122,13 @@ def test_mongo_backup_and_restore_roundtrip_and_pg_url_normalization(
         database_url="postgres://user:pass@host:5432/db",
     )
     assert s_norm.database_url == "postgresql+psycopg://user:pass@host:5432/db"
+
+    # Verify Render fallback when DATABASE_URL is absent
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    s_render = Settings(app_secret_key="x" * 32)
+    assert s_render.database_url == "sqlite:////tmp/jobpilot.db"
+    monkeypatch.delenv("RENDER", raising=False)
 
     stored_docs: dict[str, dict] = {}
 

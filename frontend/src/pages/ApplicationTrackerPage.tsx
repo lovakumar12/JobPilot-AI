@@ -96,9 +96,12 @@ export function ApplicationTrackerPage() {
     mutationFn: () => applicationsApi.runAutoApplyBatch(),
     onSuccess: (res) => {
       setBanner(
-        `Auto-Apply run finished: ${res.submitted_or_confirmed} submitted/confirmed · ${res.manual_action_required} needs your action · ${res.failed} failed.`,
+        res.processed_count === 0
+          ? "No eligible auto-apply jobs matched yet (score >= 55). Run a Search or verify your Candidate Vault."
+          : `Auto-Apply run finished: ${res.submitted_or_confirmed} submitted/confirmed · ${res.manual_action_required} needs your action · ${res.failed} failed.`,
       );
       void queryClient.invalidateQueries({ queryKey: ["applications"] });
+      void queryClient.invalidateQueries({ queryKey: ["matching"] });
     },
     onError: (err) => {
       setBanner(
@@ -118,6 +121,11 @@ export function ApplicationTrackerPage() {
         }`,
       );
       void queryClient.invalidateQueries({ queryKey: ["applications"] });
+    },
+    onError: (err) => {
+      setBanner(
+        err instanceof Error ? err.message : "Failed to submit application.",
+      );
     },
   });
 
@@ -222,6 +230,9 @@ export function ApplicationTrackerPage() {
             {autoStatus?.daily_limit ?? 10} · Remaining:{" "}
             {autoStatus?.remaining_today ?? 10} · Needs Your Action:{" "}
             {manualQueueCount}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            Clicking Run Auto-Apply Batch auto-scores new jobs, prepares eligible packets (ATS &amp; public forms first), and submits automatically.
           </p>
         </div>
 

@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.agents.application_graph import run_application_submission
+from app.agents.matching_graph import run_matching_workflow
 from app.api.deps import get_app_settings, get_current_user_email, get_db_session
 from app.core.config import Settings
 from app.models.applications import (
@@ -256,6 +257,77 @@ def prepare_application_for_job(
     return get_application_detail(app_row.id, _, db, settings)
 
 
+def _ensure_unscored_jobs_matched(
+    db: Session,
+    settings: Settings,
+    *,
+    use_llm: bool = False,
+) -> None:
+    """Run deterministic/LLM matching if active jobs exist without JobMatch records."""
+    unmatched = db.scalar(
+        select(JobListing.id)
+        .outerjoin(JobMatch, JobMatch.job_id == JobListing.id)
+        .where(JobListing.is_expired.is_(False), JobMatch.id.is_(None))
+        .limit(1)
+    )
+    if unmatched is not None:
+        run_matching_workflow(db=db, settings=settings, use_llm_enrichment=use_llm)
+
+
+def _prepare_shortlist_packets(
+    *,
+    db: Session,
+    settings: Settings,
+    profile: CandidateProfile,
+    min_score: float = 70.0,
+    use_llm: bool = False,
+) -> tuple[list[ApplicationSummaryResponse], int]:
+    """Ensure jobs are matched and prepare top eligible packets, prioritizing auto-applyable routes."""
+    _ensure_unscored_jobs_matched(db, settings, use_llm=use_llm)
+
+    sys_setting = db.scalar(select(SystemSetting).limit(1))
+    cap = (
+        min(settings.max_tailored_resumes_per_search, sys_setting.max_tailored_resumes_per_search)
+        if sys_setting
+        else settings.max_tailored_resumes_per_search
+    )
+
+    candidates = db.execute(
+        select(JobListing, JobMatch)
+        .join(JobMatch, JobMatch.job_id == JobListing.id)
+        .where(
+            JobListing.is_expired.is_(False),
+            JobMatch.hard_filter_passed.is_(True),
+            JobMatch.total_score >= min_score,
+        )
+        .order_by(
+            (JobListing.application_method != "manual_only").desc(),
+            JobMatch.total_score.desc(),
+        )
+    ).all()
+
+    summaries: list[ApplicationSummaryResponse] = []
+    skipped_cap = 0
+    for job, match in candidates:
+        existing = db.scalar(select(Application).where(Application.job_id == job.id))
+        if existing is not None:
+            continue
+        if len(summaries) >= cap:
+            skipped_cap += 1
+            continue
+        if check_duplicate_application(db, job) is not None:
+            continue
+        app_row = _prepare_single_application(
+            db=db,
+            settings=settings,
+            job=job,
+            profile=profile,
+            payload=PrepareApplicationRequest(use_llm=use_llm),
+        )
+        summaries.append(_serialize_summary(app_row, job, match))
+    return summaries, skipped_cap
+
+
 @router.post("/prepare-shortlist", response_model=BatchPrepareResponse)
 def prepare_shortlisted_applications(
     payload: PrepareShortlistRequest,
@@ -275,43 +347,16 @@ def prepare_shortlisted_applications(
             detail="Candidate Vault is empty. Save your Candidate Vault first.",
         )
 
-    sys_setting = db.scalar(select(SystemSetting).limit(1))
-    cap = (
-        min(settings.max_tailored_resumes_per_search, sys_setting.max_tailored_resumes_per_search)
-        if sys_setting
-        else settings.max_tailored_resumes_per_search
-    )
-
-    candidates = db.execute(
-        select(JobListing, JobMatch)
-        .join(JobMatch, JobMatch.job_id == JobListing.id)
-        .where(
-            JobListing.is_expired.is_(False),
-            JobMatch.hard_filter_passed.is_(True),
-            JobMatch.total_score >= payload.min_score,
-        )
-        .order_by(JobMatch.total_score.desc())
-    ).all()
-
-    summaries: list[ApplicationSummaryResponse] = []
-    skipped_cap = 0
-    for job, match in candidates:
-        existing = db.scalar(select(Application).where(Application.job_id == job.id))
-        if existing is not None:
-            continue
-        if len(summaries) >= cap:
-            skipped_cap += 1
-            continue
-        if check_duplicate_application(db, job) is not None:
-            continue
-        app_row = _prepare_single_application(
+    try:
+        summaries, skipped_cap = _prepare_shortlist_packets(
             db=db,
             settings=settings,
-            job=job,
             profile=profile,
-            payload=PrepareApplicationRequest(use_llm=payload.use_llm),
+            min_score=payload.min_score,
+            use_llm=payload.use_llm,
         )
-        summaries.append(_serialize_summary(app_row, job, match))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return BatchPrepareResponse(
         prepared_count=len(summaries),
@@ -811,7 +856,7 @@ def run_auto_apply_batch(
     db: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> BatchAutoApplyResponse:
-    """Submit eligible prepared applications up to the daily safety limit."""
+    """Match unscored jobs, prepare eligible packets if needed, and submit up to daily limit."""
     status_info = get_auto_apply_status(_, db, settings)
     if not status_info.auto_apply_enabled:
         raise HTTPException(
@@ -819,10 +864,34 @@ def run_auto_apply_batch(
             detail="Auto-apply is paused. Enable Auto-Apply first to submit applications.",
         )
 
+    profile = db.scalar(
+        select(CandidateProfile)
+        .options(selectinload(CandidateProfile.skills), selectinload(CandidateProfile.resumes))
+        .limit(1)
+    )
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Candidate Vault is empty. Upload your resume and save your Candidate Vault first.",
+        )
+
+    # Auto-match & auto-prepare eligible jobs (score >= 55) so 1-click Auto-Apply works seamlessly
+    _prepare_shortlist_packets(
+        db=db,
+        settings=settings,
+        profile=profile,
+        min_score=55.0,
+        use_llm=False,
+    )
+
     candidates = db.scalars(
         select(Application)
+        .join(JobListing, JobListing.id == Application.job_id)
         .where(Application.status.in_(["READY_TO_SUBMIT", "PREPARED"]))
-        .order_by(Application.created_at.asc())
+        .order_by(
+            (JobListing.application_method != "manual_only").desc(),
+            Application.created_at.asc(),
+        )
     ).all()
 
     summaries: list[ApplicationSummaryResponse] = []

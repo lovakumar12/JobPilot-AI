@@ -1,6 +1,8 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+import logging
+import os
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -99,7 +101,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
-        """Normalize Postgres driver schemes and enforce production secrets."""
+        """Normalize Postgres driver schemes, fallback on unattached Render DB, and enforce prod secrets."""
+        if (
+            os.environ.get("RENDER")
+            and "localhost:5432" in self.database_url
+            and not os.environ.get("DATABASE_URL")
+        ):
+            logging.getLogger(__name__).warning(
+                "RENDER detected without DATABASE_URL; falling back to sqlite:////tmp/jobpilot.db. "
+                "Attach Render PostgreSQL or Supabase DATABASE_URL for persistent relational storage."
+            )
+            self.database_url = "sqlite:////tmp/jobpilot.db"
+
         if self.database_url.startswith("postgres://"):
             self.database_url = "postgresql+psycopg://" + self.database_url[len("postgres://") :]
         elif self.database_url.startswith("postgresql://"):

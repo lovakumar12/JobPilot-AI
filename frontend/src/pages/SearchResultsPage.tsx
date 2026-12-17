@@ -6,10 +6,12 @@ import {
   CalendarClock,
   ExternalLink,
   MapPin,
+  Rocket,
   Search,
   Sparkles,
 } from "lucide-react";
 import {
+  applicationsApi,
   matchingApi,
   type JobWithMatch,
   type RunMatchingSummary,
@@ -88,6 +90,27 @@ export function SearchResultsPage({
     },
   });
 
+  const autoApplyMutation = useMutation({
+    mutationFn: async () => {
+      await applicationsApi.toggleAutoApply(true);
+      return applicationsApi.runAutoApplyBatch();
+    },
+    onSuccess: (res) => {
+      setMatchBanner(
+        res.processed_count === 0
+          ? "No eligible jobs matched yet (score >= 55). Run a Search or verify your Candidate Vault."
+          : `Auto-Apply batch complete: ${res.submitted_or_confirmed} submitted/confirmed · ${res.manual_action_required} needs your action · ${res.failed} failed.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["matching"] });
+      void queryClient.invalidateQueries({ queryKey: ["applications"] });
+    },
+    onError: (err) => {
+      setMatchBanner(
+        err instanceof Error ? err.message : "Auto-Apply failed. Verify Candidate Vault first.",
+      );
+    },
+  });
+
   const items = resultsQuery.data ?? [];
 
   return (
@@ -101,15 +124,26 @@ export function SearchResultsPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={evaluateMutation.isPending}
-          onClick={() => evaluateMutation.mutate()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-medium shrink-0 transition"
-        >
-          <Sparkles className="h-4 w-4" />
-          {evaluateMutation.isPending ? "Scoring..." : "Evaluate Matches"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={evaluateMutation.isPending}
+            onClick={() => evaluateMutation.mutate()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 disabled:opacity-60 text-sm font-medium transition"
+          >
+            <Sparkles className="h-4 w-4" />
+            {evaluateMutation.isPending ? "Scoring..." : "Evaluate Matches"}
+          </button>
+          <button
+            type="button"
+            disabled={autoApplyMutation.isPending}
+            onClick={() => autoApplyMutation.mutate()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-medium transition"
+          >
+            <Rocket className="h-4 w-4" />
+            {autoApplyMutation.isPending ? "Auto-Applying..." : "Auto-Apply Eligible Jobs"}
+          </button>
+        </div>
       </div>
 
       {matchBanner && (
