@@ -1,11 +1,18 @@
-# Render Blueprint for JobPilot AI (Backend + Static Frontend)
-# Secrets (APP_SECRET_KEY, ADMIN_PASSWORD_HASH, DATABASE_URL, API keys, AWS keys)
+# Render Blueprint for JobPilot AI (Free Backend + Static Frontend + Free PostgreSQL + MongoDB Atlas Sync)
+# Secrets (APP_SECRET_KEY, ADMIN_PASSWORD_HASH, MONGODB_URI, API keys, AWS keys)
 # MUST be configured securely in Render Dashboard (sync: false) — never in Git.
+
+databases:
+  - name: jobpilot-db
+    plan: free
+    databaseName: jobpilot
+    user: jobpilot
 
 services:
   - type: web
     name: jobpilot-ai-api
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/v1/health
     autoDeploy: true
@@ -15,7 +22,7 @@ services:
       - key: APP_NAME
         value: JobPilot AI
       - key: STORAGE_BACKEND
-        value: s3
+        value: local
       - key: AWS_REGION
         value: ap-south-1
       - key: LLM_PROVIDER
@@ -28,20 +35,28 @@ services:
         value: us-east-1
       - key: GEMINI_MODEL
         value: gemini-2.0-flash
+      - key: MONGODB_DB_NAME
+        value: jobpilot_ai
       - key: ENABLE_MOCK_JOB_SOURCE
         value: "false"
+      - key: ENABLE_REMOTEOK_SOURCE
+        value: "true"
+      - key: ENABLE_JOBICY_SOURCE
+        value: "true"
+      - key: ENABLE_HIMALAYAS_SOURCE
+        value: "true"
       - key: ENABLE_REMOTIVE_SOURCE
         value: "true"
       - key: ENABLE_ARBEITNOW_SOURCE
         value: "true"
       - key: ENABLE_THEMUSE_SOURCE
-        value: "true"
+        value: "false"
       - key: AUTO_APPLY_ENABLED
         value: "false"
       - key: PLAYWRIGHT_AUTOFILL_ENABLED
         value: "false"
       - key: MAX_RESULTS_PER_SEARCH
-        value: "100"
+        value: "50"
       - key: MAX_AI_EVALS_PER_SEARCH
         value: "20"
       - key: MAX_TAILORED_RESUMES_PER_SEARCH
@@ -52,13 +67,17 @@ services:
         value: "1.50"
       - key: MONTHLY_API_BUDGET_USD
         value: "10.00"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jobpilot-db
+          property: connectionString
+      - key: MONGODB_URI
+        sync: false
       - key: APP_SECRET_KEY
         sync: false
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD_HASH
-        sync: false
-      - key: DATABASE_URL
         sync: false
       - key: CORS_ORIGINS
         sync: false

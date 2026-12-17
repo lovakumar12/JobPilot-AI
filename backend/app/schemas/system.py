@@ -69,12 +69,16 @@ class SecurityPostureResponse(BaseModel):
     password_hashing: str
     storage_backend: str
     s3_bucket_configured: bool
+    mongodb_configured: bool = False
     llm_provider: str
     llm_key_configured: bool
     serper_configured: bool
     serpapi_configured: bool
     remotive_enabled: bool
     arbeitnow_enabled: bool
+    remoteok_enabled: bool = True
+    jobicy_enabled: bool = True
+    himalayas_enabled: bool = True
     themuse_enabled: bool
     jsearch_configured: bool
     adzuna_configured: bool

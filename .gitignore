@@ -228,6 +228,6 @@ frontend/dist/
 frontend/.vite/
 
 # Local development storage
-storage/
-backend/storage/
+/storage/
+/backend/storage/
 

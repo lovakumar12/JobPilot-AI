@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/jobpilot"
+    mongodb_uri: str = ""
+    mongodb_db_name: str = "jobpilot_ai"
 
     # Storage (local dev or private AWS S3)
     storage_backend: Literal["local", "s3"] = "local"
@@ -97,7 +99,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
-        """Reject insecure defaults when running in production mode."""
+        """Normalize Postgres driver schemes and enforce production secrets."""
+        if self.database_url.startswith("postgres://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgres://") :]
+        elif self.database_url.startswith("postgresql://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgresql://") :]
+
         if self.app_env == "production":
             if "change-before-production" in self.app_secret_key or "replace-with" in self.app_secret_key:
                 raise ValueError("APP_SECRET_KEY must be set to a strong secret in production.")

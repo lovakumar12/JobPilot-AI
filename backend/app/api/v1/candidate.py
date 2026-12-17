@@ -37,7 +37,12 @@ from app.services.resume import (
     parse_resume_text,
     validate_pdf_upload,
 )
-from app.services.storage import LocalStorageProvider, StorageError, get_storage_provider
+from app.services.storage import (
+    LocalStorageProvider,
+    StorageError,
+    auto_sync_to_mongo_safe,
+    get_storage_provider,
+)
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
 
@@ -135,6 +140,7 @@ def update_candidate_vault(
     payload: CandidateProfileUpdate,
     _: Annotated[str, Depends(get_current_user_email)],
     db: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> CandidateVaultResponse:
     """Save and verify candidate profile details, declarations, and skills."""
     profile = _get_or_create_profile(db)
@@ -196,6 +202,7 @@ def update_candidate_vault(
         .where(CandidateProfile.id == profile.id)
         .options(selectinload(CandidateProfile.skills), selectinload(CandidateProfile.resumes))
     )
+    auto_sync_to_mongo_safe(db, settings)
     return _serialize_vault(reloaded)
 
 
@@ -302,6 +309,7 @@ async def upload_resume(
         .where(CandidateProfile.id == profile.id)
         .options(selectinload(CandidateProfile.skills), selectinload(CandidateProfile.resumes))
     )
+    auto_sync_to_mongo_safe(db, settings)
     return _serialize_vault(reloaded)
 
 
@@ -310,6 +318,7 @@ def activate_resume(
     resume_id: uuid.UUID,
     _: Annotated[str, Depends(get_current_user_email)],
     db: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> CandidateVaultResponse:
     """Mark the specified resume version as active."""
     resume = db.scalar(select(Resume).where(Resume.id == resume_id))
@@ -333,6 +342,7 @@ def activate_resume(
         .where(CandidateProfile.id == profile.id)
         .options(selectinload(CandidateProfile.skills), selectinload(CandidateProfile.resumes))
     )
+    auto_sync_to_mongo_safe(db, settings)
     return _serialize_vault(reloaded)
 
 

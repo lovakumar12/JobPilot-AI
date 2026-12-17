@@ -32,6 +32,7 @@ def test_settings(test_password_hash: str, tmp_path) -> Settings:
         admin_email=TEST_ADMIN_EMAIL,
         admin_password_hash=test_password_hash,
         database_url="sqlite+pysqlite:///:memory:",
+        mongodb_uri="",
         storage_backend="local",
         local_storage_path=str(tmp_path / "storage"),
         llm_provider="mock",

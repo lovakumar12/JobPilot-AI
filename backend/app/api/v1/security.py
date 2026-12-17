@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.models.candidate import CandidateProfile
 from app.models.jobs import JobPreference
 from app.models.system import SystemSetting
 from app.schemas.system import SecurityPostureResponse
+from app.services.storage import restore_snapshot_from_mongo, sync_snapshot_to_mongo
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -36,6 +37,7 @@ def get_security_posture(
         password_hashing="Argon2id",
         storage_backend=settings.storage_backend,
         s3_bucket_configured=bool(settings.aws_s3_bucket),
+        mongodb_configured=bool(settings.mongodb_uri),
         llm_provider=settings.llm_provider,
         llm_key_configured=bool(
             (settings.llm_provider == "groq" and settings.groq_api_key)
@@ -46,6 +48,9 @@ def get_security_posture(
         serpapi_configured=bool(settings.serpapi_api_key),
         remotive_enabled=settings.enable_remotive_source,
         arbeitnow_enabled=settings.enable_arbeitnow_source,
+        remoteok_enabled=settings.enable_remoteok_source,
+        jobicy_enabled=settings.enable_jobicy_source,
+        himalayas_enabled=settings.enable_himalayas_source,
         themuse_enabled=settings.enable_themuse_source,
         jsearch_configured=bool(settings.jsearch_api_key),
         adzuna_configured=bool(settings.adzuna_app_id and settings.adzuna_api_key),
@@ -136,3 +141,45 @@ def download_workspace_backup(
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="jobpilot_backup.json"'},
     )
+
+
+@router.post("/mongo-backup")
+def sync_workspace_to_mongodb(
+    _: Annotated[str, Depends(get_current_user_email)],
+    db: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> dict[str, object]:
+    """Sync Candidate Vault, resume PDFs, preferences, and application history to MongoDB Atlas."""
+    if not settings.mongodb_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MONGODB_URI is not configured.",
+        )
+    try:
+        return sync_snapshot_to_mongo(db, settings)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"MongoDB Atlas sync failed: {exc}",
+        ) from exc
+
+
+@router.post("/mongo-restore")
+def restore_workspace_from_mongodb(
+    _: Annotated[str, Depends(get_current_user_email)],
+    db: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> dict[str, object]:
+    """Restore Candidate Vault, resume PDFs, and preferences from MongoDB Atlas when DB is empty."""
+    if not settings.mongodb_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MONGODB_URI is not configured.",
+        )
+    try:
+        return restore_snapshot_from_mongo(db, settings)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"MongoDB Atlas restore failed: {exc}",
+        ) from exc

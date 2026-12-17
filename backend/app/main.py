@@ -1,7 +1,11 @@
 """FastAPI application factory for JobPilot AI."""
 
+from contextlib import asynccontextmanager
+import logging
+
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.v1.router import api_router
@@ -9,6 +13,10 @@ from app.core.config import Settings, get_settings
 from app.core.database import create_default_engine_and_factory
 from app.core.logging import configure_logging
 from app.core.security import SlidingWindowRateLimiter
+from app.models.candidate import CandidateProfile
+from app.services.storage import restore_snapshot_from_mongo
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -19,11 +27,23 @@ def create_app(
     settings = settings_override or get_settings()
     configure_logging()
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if settings.app_env != "test" and settings.mongodb_uri:
+            try:
+                with session_factory() as db:
+                    if db.scalar(select(CandidateProfile).limit(1)) is None:
+                        restore_snapshot_from_mongo(db, settings)
+            except Exception as exc:
+                logger.warning("Startup MongoDB restore check skipped: %s", exc)
+        yield
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
         docs_url="/docs" if settings.app_env != "production" else None,
         redoc_url=None,
+        lifespan=lifespan,
     )
 
     if session_factory_override is not None:

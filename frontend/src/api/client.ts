@@ -681,12 +681,16 @@ export interface SecurityPosture {
   password_hashing: string;
   storage_backend: string;
   s3_bucket_configured: boolean;
+  mongodb_configured?: boolean;
   llm_provider: string;
   llm_key_configured: boolean;
   serper_configured: boolean;
   serpapi_configured: boolean;
   remotive_enabled: boolean;
   arbeitnow_enabled: boolean;
+  remoteok_enabled?: boolean;
+  jobicy_enabled?: boolean;
+  himalayas_enabled?: boolean;
   themuse_enabled: boolean;
   jsearch_configured: boolean;
   adzuna_configured: boolean;
@@ -716,6 +720,22 @@ export const settingsApi = {
 
 export const securityApi = {
   getStatus: () => apiFetch<SecurityPosture>("/security/status"),
+  mongoBackup: () =>
+    apiFetch<{
+      synced_at_utc: string;
+      database: string;
+      collection: string;
+      has_candidate_vault: boolean;
+      resumes_count: number;
+      applications_count: number;
+    }>("/security/mongo-backup", { method: "POST" }),
+  mongoRestore: () =>
+    apiFetch<{
+      restored: boolean;
+      synced_at_utc?: string;
+      restored_resumes?: number;
+      reason?: string;
+    }>("/security/mongo-restore", { method: "POST" }),
   downloadBackup: async () => {
     const token = getStoredToken();
     const resp = await fetch(`${API_BASE_URL}/security/backup`, {
